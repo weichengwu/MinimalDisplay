@@ -62,21 +62,238 @@ final class AppModel: ObservableObject {
         } catch { errorMessage = "恢复进程启动失败：\(error.localizedDescription)" }
     }
 
-    func activate(_ profile: DisplayProfile) {
-        guard canActivate else { return }
-        perform("正在切换到 \(profile.name)…") { try self.session.activate(profile) } completion: { [weak self] success in
-            guard let self, success, !self.busy, !self.terminating else { return }
-            self.status = "\(profile.name)  \(profile.label)"
+    func activate(_ profile: DisplayProfile, reportFailure: Bool = true,
+                  completion: ((Result<DisplayProfile, Error>) -> Void)? = nil) {
+        if let reason = activationUnavailableReason {
+            let error = DisplayFailure(reason)
+            if reportFailure { errorMessage = error.localizedDescription }
+            completion?(.failure(error))
+            return
+        }
+        performResult("正在切换到 \(profile.name)…", reportFailure: reportFailure) {
+            try self.session.activate(profile)
+        } completion: { [weak self] result in
+            guard let self else {
+                completion?(.failure(DisplayFailure("应用已退出。")))
+                return
+            }
+            switch result {
+            case .success:
+                if !self.busy, !self.terminating {
+                    self.status = "\(profile.name)  \(profile.label)"
+                }
+                completion?(.success(profile))
+            case .failure(let error):
+                completion?(.failure(error))
+            }
         }
     }
     func restore(reportFailure: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        restoreResult(reportFailure: reportFailure) { result in
+            if case .success = result { completion?(true) } else { completion?(false) }
+        }
+    }
+    func restoreResult(reportFailure: Bool = true, completion: ((Result<Void, Error>) -> Void)? = nil) {
         // Emergency restoration is allowed while another transition is in progress; serial queue orders it.
-        perform("正在恢复物理屏…", reportFailure: reportFailure) { try self.session.restore() } completion: { [weak self] success in
-            if success {
+        performResult("正在恢复物理屏…", reportFailure: reportFailure) {
+            try self.session.restore()
+        } completion: { [weak self] result in
+            switch result {
+            case .success:
                 self?.status = "使用原屏幕"
                 self?.startRecoveryGuard()
+                completion?(.success(()))
+            case .failure(let error):
+                completion?(.failure(error))
             }
-            completion?(success)
+        }
+    }
+
+    private var activationUnavailableReason: String? {
+        if terminating { return "应用正在退出。" }
+        if busy { return "当前正在执行显示切换或恢复，请稍后重试。" }
+        if recoveryRequired { return "上次恢复尚未完成，请先恢复物理屏，再切换虚拟屏。" }
+        if !APIsAvailable { return "当前系统不支持所需私有显示接口。" }
+        if !guardReady { return "独立恢复进程未就绪，暂不可切换。" }
+        return nil
+    }
+
+    private var editUnavailableReason: String? {
+        if terminating { return "应用正在退出。" }
+        if busy { return "当前正在执行显示切换或恢复，请稍后重试。" }
+        if !configurationReadable { return "无法读取虚拟屏配置，请先检查 profiles.json。" }
+        return nil
+    }
+
+    func statusSnapshot() -> AppStatusInfo {
+        let displays = (try? driver.snapshot().map(DisplaySnapshotInfo.init)) ?? []
+        let record = try? files.readRecovery()
+        return AppStatusInfo(
+            appRunning: true,
+            status: status,
+            activeProfile: active.map { ProfileInfo($0, activeProfile: $0) },
+            busy: busy,
+            guardReady: guardReady,
+            recoveryRequired: recoveryRequired,
+            apisAvailable: APIsAvailable,
+            configurationReadable: configurationReadable,
+            profilesCount: profiles.count,
+            displays: displays,
+            hasPendingRecovery: record != nil,
+            recoveryTargets: record?.disabled.map(\.id) ?? []
+        )
+    }
+
+    func handleControlRequest(_ request: ControlRequest, onQuit: @escaping () -> Void,
+                              reply: @escaping (ControlResponse) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                reply(.failure("MinimalDisplay 已退出。"))
+                return
+            }
+            switch request.action {
+            case .status:
+                reply(ControlResponse(ok: true, status: self.statusSnapshot()))
+
+            case .listProfiles:
+                let list = self.profiles.map { ProfileInfo($0, activeProfile: self.active) }
+                reply(ControlResponse(ok: true, profiles: list))
+
+            case .addProfile:
+                if let reason = self.editUnavailableReason {
+                    reply(.failure(reason)); return
+                }
+                guard let name = request.name, let width = request.width, let height = request.height else {
+                    reply(.failure("添加虚拟屏需要提供名称、宽度和高度。")); return
+                }
+                do {
+                    let profile = try DisplayProfile(name: name, width: width, height: height, hiDPI: request.hiDPI ?? false).validated()
+                    var updated = self.profiles
+                    updated.append(profile)
+                    try self.store.save(updated)
+                    self.profiles = updated
+                    reply(ControlResponse(ok: true, message: "已添加虚拟屏「\(profile.name)」。",
+                                          profile: ProfileInfo(profile, activeProfile: self.active)))
+                } catch {
+                    reply(.failure(error.localizedDescription))
+                }
+
+            case .updateProfile:
+                if let reason = self.editUnavailableReason {
+                    reply(.failure(reason)); return
+                }
+                guard let target = request.target else {
+                    reply(.failure("请指定要编辑的虚拟屏名称或 ID。")); return
+                }
+                do {
+                    var profile = try ProfileResolver.resolve(target, in: self.profiles)
+                    if let name = request.name { profile.name = name }
+                    if let width = request.width { profile.width = width }
+                    if let height = request.height { profile.height = height }
+                    if let hiDPI = request.hiDPI { profile.hiDPI = hiDPI }
+                    let validated = try profile.validated()
+                    var updated = self.profiles
+                    if let index = updated.firstIndex(where: { $0.id == validated.id }) {
+                        updated[index] = validated
+                    }
+                    try self.store.save(updated)
+                    self.profiles = updated
+                    reply(ControlResponse(ok: true, message: "已更新虚拟屏「\(validated.name)」。",
+                                          profile: ProfileInfo(validated, activeProfile: self.active)))
+                } catch {
+                    reply(.failure(error.localizedDescription))
+                }
+
+            case .removeProfile:
+                if let reason = self.editUnavailableReason {
+                    reply(.failure(reason)); return
+                }
+                guard let target = request.target else {
+                    reply(.failure("请指定要删除的虚拟屏名称或 ID。")); return
+                }
+                do {
+                    let profile = try ProfileResolver.resolve(target, in: self.profiles)
+                    guard self.active?.id != profile.id else {
+                        reply(.failure("请先恢复物理屏，再删除正在使用的配置。")); return
+                    }
+                    let updated = self.profiles.filter { $0.id != profile.id }
+                    try self.store.save(updated)
+                    self.profiles = updated
+                    reply(ControlResponse(ok: true, message: "已删除虚拟屏「\(profile.name)」。",
+                                          profile: ProfileInfo(profile)))
+                } catch {
+                    reply(.failure(error.localizedDescription))
+                }
+
+            case .moveProfile:
+                if let reason = self.editUnavailableReason {
+                    reply(.failure(reason)); return
+                }
+                guard let target = request.target, let direction = request.direction else {
+                    reply(.failure("请指定要移动的虚拟屏和方向（up/down）。")); return
+                }
+                do {
+                    let profile = try ProfileResolver.resolve(target, in: self.profiles)
+                    self.profiles = try self.store.move(id: profile.id, by: direction.offset, in: self.profiles)
+                    let list = self.profiles.map { ProfileInfo($0, activeProfile: self.active) }
+                    reply(ControlResponse(ok: true, message: "已移动虚拟屏「\(profile.name)」。",
+                                          profiles: list,
+                                          profile: ProfileInfo(profile, activeProfile: self.active)))
+                } catch {
+                    reply(.failure(error.localizedDescription))
+                }
+
+            case .activate:
+                let profile: DisplayProfile
+                do {
+                    if let target = request.target {
+                        profile = try ProfileResolver.resolve(target, in: self.profiles)
+                    } else if let width = request.width, let height = request.height {
+                        let name = request.name ?? "虚拟屏 \(width)×\(height)"
+                        profile = try DisplayProfile(name: name, width: width, height: height, hiDPI: request.hiDPI ?? false).validated()
+                    } else {
+                        reply(.failure("请指定虚拟屏配置名称/ID，或提供 --width 与 --height。")); return
+                    }
+                } catch {
+                    reply(.failure(error.localizedDescription)); return
+                }
+                self.files.log("Activate requested: cli (\(profile.name) \(profile.label))")
+                self.activate(profile, reportFailure: false) { [weak self] result in
+                    guard let self else {
+                        reply(.failure("MinimalDisplay 已退出。")); return
+                    }
+                    switch result {
+                    case .success(let activated):
+                        reply(ControlResponse(ok: true,
+                                              message: "已切换到 \(activated.name)（\(activated.label)）。",
+                                              status: self.statusSnapshot(),
+                                              profile: ProfileInfo(activated, activeProfile: self.active)))
+                    case .failure(let error):
+                        reply(.failure(error.localizedDescription))
+                    }
+                }
+
+            case .restore:
+                self.files.log("Restore requested: cli")
+                self.restoreResult(reportFailure: false) { [weak self] result in
+                    guard let self else {
+                        reply(.failure("MinimalDisplay 已退出。")); return
+                    }
+                    switch result {
+                    case .success:
+                        self.files.log("Restore request completed: cli, success=true")
+                        reply(ControlResponse(ok: true, message: "原屏幕已恢复。", status: self.statusSnapshot()))
+                    case .failure(let error):
+                        self.files.log("Restore request completed: cli, success=false")
+                        reply(.failure(error.localizedDescription))
+                    }
+                }
+
+            case .quit:
+                self.files.log("Quit requested: cli")
+                reply(ControlResponse(ok: true, message: "正在退出 MinimalDisplay。"))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { onQuit() }
+            }
         }
     }
     func save(_ input: DisplayProfile) -> Bool {
@@ -109,6 +326,12 @@ final class AppModel: ObservableObject {
     private var operations = 0
     private func perform(_ message: String, reportFailure: Bool = true, _ work: @escaping () throws -> Void,
                          completion: ((Bool) -> Void)? = nil) {
+        performResult(message, reportFailure: reportFailure, work) { result in
+            if case .success = result { completion?(true) } else { completion?(false) }
+        }
+    }
+    private func performResult(_ message: String, reportFailure: Bool = true, _ work: @escaping () throws -> Void,
+                               completion: ((Result<Void, Error>) -> Void)? = nil) {
         operations += 1; busy = true; status = message
         worker.async {
             let result = Result { try work() }
@@ -122,7 +345,7 @@ final class AppModel: ObservableObject {
                     self.files.log(error.localizedDescription)
                     if reportFailure { self.errorMessage = error.localizedDescription }
                 }
-                if case .success = result { completion?(true) } else { completion?(false) }
+                completion?(result)
             }
         }
     }

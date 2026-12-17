@@ -5,7 +5,9 @@
 ## 目录
 
 - `Sources/MinimalDisplay`：AppKit 菜单栏、SwiftUI 管理窗口、应用生命周期。
-- `Sources/DisplayCore`：配置、显示事务、恢复记录和恢复进程。
+- `Sources/DisplayCore`：配置、显示事务、恢复记录、恢复进程与本机控制通道（Unix 套接字 IPC）。
+- `Sources/DisplayCLI`：命令行解析/执行与基于 CLI 的 stdio MCP Server。
+- `Sources/MinimalDisplayCLIExecutable` / `Sources/MinimalDisplayMCPExecutable`：独立 `minimal-display` 与 `minimal-display-mcp` 入口。
 - `Sources/DisplayBridge`：Objective-C 私有显示接口桥接。
 - `Tests/DisplayCoreTests`：模拟显示驱动、临时文件和进程互斥测试。
 - `scripts`：构建打包与静态图标生成。
@@ -27,7 +29,7 @@ zsh scripts/build-app.sh
 恢复进程集成验证使用全新临时目录、真实测试子进程，不创建或切换真实显示器，也不修改用户配置：
 
 ```sh
-build/1.0.15/MinimalDisplay.app/Contents/MacOS/MinimalDisplay --verify-recovery-runtime
+build/1.0.16/MinimalDisplay.app/Contents/MacOS/MinimalDisplay --verify-recovery-runtime
 ```
 
 真实关屏、恢复、远程断开重连和 UI 操作应单独手测，记录 macOS 版本、芯片、显示器和远程客户端。请明确区分构建通过、模拟测试通过和真实设备通过。

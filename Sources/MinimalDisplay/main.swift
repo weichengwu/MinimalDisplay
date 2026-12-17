@@ -3,6 +3,7 @@ import SwiftUI
 import Combine
 import Carbon.HIToolbox
 import DisplayCore
+import DisplayCLI
 
 let arguments = CommandLine.arguments
 if arguments.count == 5, arguments[1] == "--runtime-fixture-owner" {
@@ -23,43 +24,8 @@ if arguments.contains("--verify-recovery-runtime") {
 if arguments.count == 5, arguments[1] == "--watchdog", let owner = Int32(arguments[3]), owner > 1 {
     exit(RecoveryGuard.run(directory: URL(fileURLWithPath: arguments[2]), owner: owner, token: arguments[4]))
 }
-if arguments.contains("--diagnose") {
-    let driver = SystemDisplayDriver()
-    print("MinimalDisplay \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development")")
-    print("System: \(ProcessInfo.processInfo.operatingSystemVersionString)")
-    print("CGVirtualDisplay: \(driver.virtualAPIAvailable)")
-    print("CGSConfigureDisplayEnabled: \(driver.disableAPIAvailable)")
-    print("Privacy permissions required: none (manual display control)")
-    print("Secure event input: \(IsSecureEventInputEnabled())")
-    print("Input Monitoring authorized: \(CGPreflightListenEventAccess())")
-    do {
-        for display in try driver.snapshot() {
-            print("display=\(display.id), builtin=\(display.builtin), origin=\(display.x),\(display.y), uuid=\(display.uuid)")
-            if let mode = display.mode {
-                print("  mode=\(mode.width)x\(mode.height), pixels=\(mode.pixelWidth)x\(mode.pixelHeight), refresh=\(mode.refreshRate), modeID=\(mode.id)")
-            }
-        }
-        if let record = try StateFiles().readRecovery() {
-            print("Recovery targets: \(record.disabled.map { String($0.id) }.joined(separator: ",")), bootScope=\(record.bootSessionID ?? "unavailable")")
-        }
-    } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
-    exit(0)
-}
-if arguments.contains("--restore") {
-    let files = StateFiles()
-    do {
-        try files.prepare()
-        let lock = try InstanceLock(url: files.directory.appendingPathComponent("app.lock"))
-        let guardLock = try InstanceLock(url: files.directory.appendingPathComponent("guard.lock"))
-        try withExtendedLifetime((lock, guardLock)) {
-            if let record = try files.readRecovery() {
-                try SystemDisplayDriver().restore(record)
-                try files.clearRecovery()
-                print("原屏幕已恢复。")
-            } else { print("没有待恢复的屏幕记录。") }
-        }
-    } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
-    exit(0)
+if MinimalDisplayCLI.shouldHandle(arguments: arguments) {
+    exit(MinimalDisplayCLI.runFromProcess(arguments: arguments))
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -68,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settings: NSWindow?
     private var subscriptions = Set<AnyCancellable>()
     private var appLock: InstanceLock?
+    private var controlServer: ControlServer?
     private lazy var restoreShortcut = RestoreShortcut(action: { [weak self] in
         self?.requestRestore(source: "hotkey")
     }, log: { [weak self] message in self?.model.files.log(message) })
@@ -107,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }.store(in: &subscriptions)
         installHotkey()
         model.start(recoveryLock: startupRecoveryLock)
+        startControlServer()
         refresh()
         if model.profiles.isEmpty || model.errorMessage != nil { openSettings() }
     }
@@ -237,7 +205,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: finish)
         return .terminateCancel
     }
+    private func startControlServer() {
+        let server = ControlServer(files: model.files) { [weak self] request, reply in
+            guard let self else {
+                reply(.failure("MinimalDisplay 已退出。"))
+                return
+            }
+            self.model.handleControlRequest(request, onQuit: { NSApp.terminate(nil) }, reply: reply)
+        }
+        do {
+            try server.start()
+            controlServer = server
+            model.files.log("Control server listening at \(server.socketURL.path)")
+        } catch {
+            model.files.log("Control server unavailable: \(error.localizedDescription)")
+        }
+    }
     func applicationWillTerminate(_ notification: Notification) {
+        controlServer?.stop()
+        controlServer = nil
         hotkeyRefreshTimer?.invalidate()
         workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }

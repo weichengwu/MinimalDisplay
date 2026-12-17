@@ -58,18 +58,26 @@ CG 配置超时后停止进一步创建或移除虚拟屏，保留恢复记录�
 
 App 恢复显示器排列，不操控其他应用窗口，窗口原位置依赖 macOS。切换后新插入的显示器不自动接管；需要先恢复再手动切换。
 
-## 命令行入口
+## 命令行、本机控制通道与 MCP
 
-只读诊断，不启动 GUI、不修改显示设置：
+`MinimalDisplay.app` 获取 `app.lock` 后，在 `~/Library/Application Support/MinimalDisplay/ctl.sock` 启动本机 Unix 域套接字控制服务（权限 `0600`，通过 `getpeereid` 校验同用户 UID，换行分隔 JSON 协议）。
+
+- **在线模式**：App 运行时，`minimal-display` 通过 `ctl.sock` 委派配置增删改排序、虚拟屏切换、物理屏恢复与应用退出。所有显示事务仍在 App 的串行队列中执行，并由运行中的 `MinimalDisplay.app` 持有 `CGVirtualDisplay` 对象与 `MinimalDisplayRecovery` 恢复守护进程。
+- **离线模式**：App 未运行时，`status`、`displays`、`diagnose`、配置读写（短时持有 `app.lock` 防并发）与应急 `restore`（持有 `app.lock` 与 `guard.lock`）可在本地直接执行；`switch` 默认要求 App 运行，或通过 `--launch` 自动启动并等待恢复进程就绪。
+- **MCP Server**：`minimal-display-mcp`（及 `minimal-display mcp` / `MinimalDisplay mcp`）提供基于 stdio 的 JSON-RPC 2.0 MCP 服务，将每个 MCP Tool 映射为对应的 `minimal-display ... --json` 子进程调用，使 CLI 成为唯一的逻辑与输出事实源。
+
+只读诊断，不启动 GUI、不修改显示设置（兼容旧版 `--diagnose` 参数）：
 
 ```sh
-build/1.0.15/MinimalDisplay.app/Contents/MacOS/MinimalDisplay --diagnose
+build/1.0.16/MinimalDisplay.app/Contents/MacOS/minimal-display diagnose --json
+build/1.0.16/MinimalDisplay.app/Contents/MacOS/MinimalDisplay --diagnose
 ```
 
-应急恢复会实际更改显示设置，仅在需要且主程序、恢复进程均已退出时由用户执行：
+应急恢复会实际更改显示设置，仅在需要时执行（App 运行时走控制通道；未运行时走应急恢复，兼容旧版 `--restore`）：
 
 ```sh
-build/1.0.15/MinimalDisplay.app/Contents/MacOS/MinimalDisplay --restore
+build/1.0.16/MinimalDisplay.app/Contents/MacOS/minimal-display restore
+build/1.0.16/MinimalDisplay.app/Contents/MacOS/MinimalDisplay --restore
 ```
 
 隔离的恢复进程验证方法见 [CONTRIBUTING.md](../CONTRIBUTING.md)。它不等同于真实关屏或异常恢复验收。

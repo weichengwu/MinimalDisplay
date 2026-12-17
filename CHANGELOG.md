@@ -1,5 +1,12 @@
 # 更新记录
 
+## 1.0.16
+
+- 新增本机 Unix 域套接字控制通道（`ctl.sock`，`0600` 权限与同 UID 校验），供运行中的 `MinimalDisplay.app` 安全响应外部控制请求。
+- 新增完整命令行支持（独立二进制 `minimal-display` 及 `MinimalDisplay` 子命令入口），支持 `status`、`displays`、`diagnose`、`profiles`（`list`/`add`/`update`/`remove`/`move`）、`switch`（配置或临时分辨率，支持 `--launch`）、`restore`、`app`（`status`/`launch`/`quit`）与 `--json` 输出，并保持对 `--diagnose` 与 `--restore` 的兼容。
+- 基于命令行新增零依赖 stdio MCP Server（独立二进制 `minimal-display-mcp` 与 `minimal-display mcp`），暴露 12 个覆盖状态查询、配置管理、虚拟屏切换、物理屏恢复及应用生命周期的 MCP 工具。
+- 新增 IPC、CLI 与 CLI-backed MCP 端到端隔离测试。
+
 ## 1.0.15
 
 - 恢复快捷键增加可选的输入监控通路。用户可以从菜单栏授权或停用，授权后只处理恢复组合键。两条通路收到同一次按键时，只执行一次恢复。

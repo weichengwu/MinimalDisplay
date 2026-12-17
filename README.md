@@ -20,6 +20,7 @@
 - 通过菜单或 **Control + Option + Command + 9** 恢复物理屏，支持主键区和数字小键盘的 9。
 - 快捷键无响应时，可从菜单栏选择「授权输入监控以接收恢复快捷键…」。macOS 授权后重新打开 App，使用相同的组合键。
 - 退出时尝试恢复，最多等待 8 秒；独立恢复进程处理异常退出后的恢复。
+- 提供原生命令行工具 `minimal-display`（支持 `--json` 输出），以及基于该命令行暴露的零依赖 stdio MCP Server（`minimal-display-mcp` / `minimal-display mcp`）。
 
 没有 UU 集成，没有联网、遥测或第三方包依赖。
 
@@ -63,6 +64,61 @@ App 在改变显示布局前保存恢复记录，确认虚拟屏上线、分辨�
 
 「关闭物理屏」指停用系统显示拓扑中的原显示器，面板背光和实际耗电行为取决于硬件及 macOS。切换后新插入的显示器不自动管理，需要先恢复再手动切换。
 
+## 命令行与 MCP
+
+App 包内随附独立的命令行工具 `minimal-display` 和基于该命令行封装的 stdio MCP Server `minimal-display-mcp`（也可直接通过 `MinimalDisplay` 主二进制调用子命令）。所有命令均支持 `--json` 输出。
+
+可将 CLI 软链到 `PATH`：
+
+```sh
+ln -sf /Applications/MinimalDisplay.app/Contents/MacOS/minimal-display /usr/local/bin/minimal-display
+ln -sf /Applications/MinimalDisplay.app/Contents/MacOS/minimal-display-mcp /usr/local/bin/minimal-display-mcp
+```
+
+常用命令示例：
+
+```sh
+# 查看运行状态、活动显示器与只读诊断
+minimal-display status --json
+minimal-display displays --json
+minimal-display diagnose --json
+
+# 管理虚拟屏配置（App 运行时通过本机 Unix 套接字实时同步界面与菜单栏；未运行时直接读写 profiles.json）
+minimal-display profiles list
+minimal-display profiles add --name 平板 --width 1180 --height 820 --hidpi
+minimal-display profiles update 平板 --width 1280 --no-hidpi
+minimal-display profiles move 平板 up
+minimal-display profiles remove 平板
+
+# 切换虚拟屏与恢复物理屏（切换需要运行中的 MinimalDisplay.app 托管虚拟屏与恢复进程，可加 --launch 自动启动）
+minimal-display switch 平板 --launch
+minimal-display switch --width 1920 --height 1080 --hidpi --name 临时屏
+minimal-display restore
+
+# 应用生命周期控制
+minimal-display app status
+minimal-display app launch
+minimal-display app quit
+```
+
+### MCP Server 配置
+
+`minimal-display-mcp`（或 `minimal-display mcp`）实现了基于 stdio 的 JSON-RPC 2.0 MCP Server，所有工具均直接调用 `minimal-display ... --json` 执行，无额外运行时或第三方依赖。
+
+在支持 MCP 的客户端（如 Claude Desktop、Cursor、Codex、Antigravity 等）中配置：
+
+```json
+{
+  "mcpServers": {
+    "minimal-display": {
+      "command": "/Applications/MinimalDisplay.app/Contents/MacOS/minimal-display-mcp"
+    }
+  }
+}
+```
+
+暴露的 MCP 工具包括：`get_status`、`list_displays`、`diagnose`、`list_profiles`、`add_profile`、`update_profile`、`remove_profile`、`move_profile`、`switch_display`、`restore_displays`、`launch_app`、`quit_app`。
+
 ## 从源码构建
 
 需要 macOS 14+、Xcode 或可提供 macOS SDK 的 Swift 5.9+ 工具链。
@@ -73,12 +129,12 @@ cd MinimalDisplay
 zsh scripts/build-app.sh
 ```
 
-脚本生成 `build/1.0.15/MinimalDisplay.app`、对应架构的 `build/MinimalDisplay-1.0.15-<arch>.zip` 及 SHA-256 文件。它只构建、签名和打包，不会启动 App 或修改显示设置。默认使用 ad-hoc 签名，可通过环境变量 `SIGN_IDENTITY` 指定已有签名身份；公证需另行处理。
+脚本生成 `build/1.0.16/MinimalDisplay.app`、对应架构的 `build/MinimalDisplay-1.0.16-<arch>.zip` 及 SHA-256 文件。它只构建、签名和打包，不会启动 App 或修改显示设置。默认使用 ad-hoc 签名，可通过环境变量 `SIGN_IDENTITY` 指定已有签名身份；公证需另行处理。
 
 本地校验下载包（在 ZIP 所在目录执行）：
 
 ```sh
-shasum -a 256 -c MinimalDisplay-1.0.15-arm64.zip.sha256
+shasum -a 256 -c MinimalDisplay-1.0.16-arm64.zip.sha256
 ```
 
 开发与非 UI 验证方法见 [CONTRIBUTING.md](CONTRIBUTING.md)，显示控制与恢复细节见 [技术说明](docs/architecture.md)。

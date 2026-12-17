@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION=1.0.15
+VERSION=1.0.16
 APP_NAME=MinimalDisplay
 BUILD_ROOT="$PWD/build"
 APP="$BUILD_ROOT/$VERSION/$APP_NAME.app"
@@ -15,14 +15,20 @@ SWIFT_FLAGS=(--disable-sandbox --cache-path "$PWD/.build/cache" --config-path "$
 
 # This script only builds artifacts. It does not install, launch, or modify display settings.
 swift build "${SWIFT_FLAGS[@]}" -c release --product MinimalDisplay
+swift build "${SWIFT_FLAGS[@]}" -c release --product minimal-display
+swift build "${SWIFT_FLAGS[@]}" -c release --product minimal-display-mcp
 BIN_DIR="$(swift build "${SWIFT_FLAGS[@]}" -c release --show-bin-path)"
-if [[ ! -x "$BIN_DIR/MinimalDisplay" ]]; then
-  print -u2 "找不到编译产物：$BIN_DIR/MinimalDisplay"
-  exit 1
-fi
+for bin in MinimalDisplay minimal-display minimal-display-mcp; do
+  if [[ ! -x "$BIN_DIR/$bin" ]]; then
+    print -u2 "找不到编译产物：$BIN_DIR/$bin"
+    exit 1
+  fi
+done
 mkdir -p "$BUILD_ROOT" "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/MinimalDisplay" "$APP/Contents/MacOS/MinimalDisplay"
 cp "$BIN_DIR/MinimalDisplay" "$APP/Contents/MacOS/MinimalDisplayRecovery"
+cp "$BIN_DIR/minimal-display" "$APP/Contents/MacOS/minimal-display"
+cp "$BIN_DIR/minimal-display-mcp" "$APP/Contents/MacOS/minimal-display-mcp"
 cp LICENSE THIRD_PARTY_LICENSES.txt "$APP/Contents/Resources/"
 cp README.md TODO.md CHANGELOG.md CONTRIBUTING.md "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Resources/docs"
@@ -41,7 +47,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>16</string>
+  <key>CFBundleVersion</key><string>17</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
@@ -52,6 +58,8 @@ PLIST
 
 plutil -lint "$APP/Contents/Info.plist"
 codesign --force --sign "$SIGN_IDENTITY" --options runtime --identifier local.waynewu.minimaldisplay.recovery "$APP/Contents/MacOS/MinimalDisplayRecovery"
+codesign --force --sign "$SIGN_IDENTITY" --options runtime --identifier local.waynewu.minimaldisplay.cli "$APP/Contents/MacOS/minimal-display"
+codesign --force --sign "$SIGN_IDENTITY" --options runtime --identifier local.waynewu.minimaldisplay.mcp "$APP/Contents/MacOS/minimal-display-mcp"
 codesign --force --sign "$SIGN_IDENTITY" --options runtime --identifier local.waynewu.minimaldisplay "$APP"
 codesign --verify --strict --deep "$APP"
 ARCH="$(uname -m)"
