@@ -1,0 +1,7 @@
+{
+  "name": "MinimalDisplay",
+  "description": "查看 Mac 显示器、切换虚拟屏方案并恢复物理屏。",
+  "whenToUse": "查看 MinimalDisplay 状态、Mac 活动显示器或已有虚拟屏方案时使用。",
+  "mainView": {"title": "显示控制"},
+  "tools": {"get_display_status": {"description": "读取 Mac 活动显示器与已保存的 MinimalDisplay 方案。"}}
+}

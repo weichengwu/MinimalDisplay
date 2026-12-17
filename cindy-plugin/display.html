@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MinimalDisplay</title>
+  <link rel="stylesheet" href="display.css">
+  <script src="display.js" defer></script>
+</head>
+<body>
+  <main class="workspace">
+    <header class="page-header">
+      <div class="identity">
+        <img src="assets/icon.png" width="42" height="42" alt="">
+        <h1 data-copy="title">Display control</h1>
+      </div>
+      <button type="button" id="refresh" class="quiet" data-copy="refresh">Refresh</button>
+    </header>
+
+    <section class="current" aria-labelledby="current-title">
+      <div class="current-copy">
+        <h2 id="current-title" data-copy="current">Current display</h2>
+        <p id="current-name" class="current-name" aria-live="polite">…</p>
+        <p id="current-detail" class="current-detail" hidden></p>
+        <button id="restore" type="button" class="primary" data-copy="restore" hidden>Restore physical displays</button>
+      </div>
+      <div class="monitor-art" aria-hidden="true">
+        <span class="back-screen"></span>
+        <span class="front-screen"></span>
+        <span class="monitor-base"></span>
+      </div>
+    </section>
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <div class="overview" id="details" hidden>
+      <section class="profiles" aria-labelledby="profile-title">
+        <h2 id="profile-title" data-copy="profiles">Virtual display profiles</h2>
+        <ul id="profile-list"></ul>
+        <p class="empty" id="profiles-empty" data-copy="profilesEmpty" hidden>No saved profiles. Create one in the MinimalDisplay app, then refresh.</p>
+      </section>
+      <section class="displays" aria-labelledby="display-title">
+        <h2 id="display-title" data-copy="displays">Active displays</h2>
+        <ul id="display-list"></ul>
+        <p class="empty" id="displays-empty" data-copy="displaysEmpty" hidden>No active displays reported.</p>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-detail">
+    <form method="dialog">
+      <h2 id="confirm-title" data-copy="confirmTitle">Switch virtual display?</h2>
+      <p id="confirm-detail"></p>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="quiet" data-copy="cancel" autofocus>Cancel</button>
+        <button type="submit" value="apply" class="primary" data-copy="switch">Switch</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

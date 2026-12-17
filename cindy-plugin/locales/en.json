@@ -1,0 +1,5 @@
+{
+  "name": "MinimalDisplay",
+  "description": "View Mac displays, switch to a saved virtual display, and restore the physical displays.",
+  "mainView": {"title": "Displays"}
+}
