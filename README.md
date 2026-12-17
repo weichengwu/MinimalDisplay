@@ -18,6 +18,7 @@
 - 每条配置独立选择「高清」（HiDPI），输入分辨率无需自己乘以 2。
 - 切换后持续使用，没有确认倒计时；编辑配置后，手动切换才会应用。
 - 通过菜单或 **Control + Option + Command + 9** 恢复物理屏，支持主键区和数字小键盘的 9。
+- 快捷键无响应时，可从菜单栏选择「授权输入监控以接收恢复快捷键…」。macOS 授权后重新打开 App，使用相同的组合键。
 - 退出时尝试恢复，最多等待 8 秒；独立恢复进程处理异常退出后的恢复。
 
 没有 UU 集成，没有联网、遥测或第三方包依赖。
@@ -72,12 +73,12 @@ cd MinimalDisplay
 zsh scripts/build-app.sh
 ```
 
-脚本生成 `build/1.0.13/MinimalDisplay.app`、对应架构的 `build/MinimalDisplay-1.0.13-<arch>.zip` 及 SHA-256 文件。它只构建、签名和打包，不会启动 App 或修改显示设置。默认使用 ad-hoc 签名，可通过环境变量 `SIGN_IDENTITY` 指定已有签名身份；公证需另行处理。
+脚本生成 `build/1.0.15/MinimalDisplay.app`、对应架构的 `build/MinimalDisplay-1.0.15-<arch>.zip` 及 SHA-256 文件。它只构建、签名和打包，不会启动 App 或修改显示设置。默认使用 ad-hoc 签名，可通过环境变量 `SIGN_IDENTITY` 指定已有签名身份；公证需另行处理。
 
 本地校验下载包（在 ZIP 所在目录执行）：
 
 ```sh
-shasum -a 256 -c MinimalDisplay-1.0.13-arm64.zip.sha256
+shasum -a 256 -c MinimalDisplay-1.0.15-arm64.zip.sha256
 ```
 
 开发与非 UI 验证方法见 [CONTRIBUTING.md](CONTRIBUTING.md)，显示控制与恢复细节见 [技术说明](docs/architecture.md)。

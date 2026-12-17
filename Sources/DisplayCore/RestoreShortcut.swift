@@ -1,5 +1,6 @@
 import Foundation
 import CoreFoundation
+import CoreGraphics
 import Carbon.HIToolbox
 
 /// No AppKit or keyboard monitoring. All registration lifecycle calls belong on the main thread.
@@ -23,6 +24,9 @@ public final class RestoreShortcut {
     private var cancellationGeneration: UInt64 = 0
     private var enabledIDs = Set<UInt32>()
     private var pending = false
+    enum Input: String { case carbon, monitor }
+    private var lastPress: (input: Input, time: TimeInterval)?
+    private var inputMonitor: RestoreKeyMonitor?
 
     public convenience init(action: @escaping () -> Void, log: @escaping (String) -> Void) {
         self.init(registrar: CarbonRestoreShortcutRegistrar(), enqueue: Self.enqueueOnMainRunLoop,
@@ -42,18 +46,7 @@ public final class RestoreShortcut {
         registrar.clear()
         let status = registrar.install { [weak self] id in
             guard let self, self.generation == currentGeneration, self.enabledIDs.contains(id) else { return }
-            // This log precedes scheduling: delivery and execution failures remain distinguishable.
-            self.log("Hotkey received: id=\(id), secureInput=\(self.registrar.secureInputEnabled)")
-            guard !self.pending else { return }
-            self.pending = true
-            let cancellationGeneration = self.cancellationGeneration
-            self.enqueue { [weak self] in
-                guard let self else { return }
-                self.pending = false
-                // A valid, already-received press must survive a registration refresh.
-                guard self.cancellationGeneration == cancellationGeneration else { return }
-                self.action()
-            }
+            self.receive(.carbon)
         }
         log("Hotkey handler refreshed: reason=\(reason), status=\(status), secureInput=\(registrar.secureInputEnabled)")
         guard status == noErr else {
@@ -71,10 +64,46 @@ public final class RestoreShortcut {
         return "恢复快捷键 ⌃⌥⌘9 注册失败：\(failures.joined(separator: "，"))。可能被其他 App 占用，可从菜单恢复物理屏。"
     }
 
+    public var inputMonitoringActive: Bool { inputMonitor?.running == true }
+
+    public func stopInputMonitoring() { inputMonitor?.stop() }
+
+    public func refreshInputMonitoring() {
+        guard CGPreflightListenEventAccess() else {
+            inputMonitor?.stop()
+            return
+        }
+        if inputMonitor == nil {
+            inputMonitor = RestoreKeyMonitor { [weak self] in self?.receive(.monitor) }
+        }
+        if !inputMonitoringActive {
+            let started = inputMonitor?.start() == true
+            log("Restore input monitor active=\(started)")
+        }
+    }
+
+    func receive(_ input: Input) {
+        let now = ProcessInfo.processInfo.systemUptime
+        log("Hotkey received: source=\(input.rawValue), secureInput=\(registrar.secureInputEnabled)")
+        if let lastPress, lastPress.input != input, now - lastPress.time < 0.25 { return }
+        guard !pending else { return }
+        lastPress = (input, now)
+        pending = true
+        let cancellationGeneration = self.cancellationGeneration
+        enqueue { [weak self] in
+            guard let self else { return }
+            self.pending = false
+            // A valid, already-received press must survive a registration refresh.
+            guard self.cancellationGeneration == cancellationGeneration else { return }
+            self.action()
+        }
+    }
+
     public func stop() {
         generation &+= 1
         cancellationGeneration &+= 1
         enabledIDs.removeAll()
+        inputMonitor?.stop()
         registrar.clear()
     }
 

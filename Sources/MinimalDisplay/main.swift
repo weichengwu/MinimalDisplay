@@ -31,6 +31,7 @@ if arguments.contains("--diagnose") {
     print("CGSConfigureDisplayEnabled: \(driver.disableAPIAvailable)")
     print("Privacy permissions required: none (manual display control)")
     print("Secure event input: \(IsSecureEventInputEnabled())")
+    print("Input Monitoring authorized: \(CGPreflightListenEventAccess())")
     do {
         for display in try driver.snapshot() {
             print("display=\(display.id), builtin=\(display.builtin), origin=\(display.x),\(display.y), uuid=\(display.uuid)")
@@ -74,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var displayObserver: NSObjectProtocol?
     private var lastHotkeyFailure: String?
+    private let inputMonitoringPreference = "restoreShortcut.useInputMonitoring"
     private var quitting = false
     private var exitReady = false
 
@@ -125,6 +127,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let restore = makeItem("恢复物理屏并关闭虚拟屏", #selector(restoreScreen), enabled: !model.busy)
         restore.keyEquivalent = "9"; restore.keyEquivalentModifierMask = [.command, .control, .option]
         menu.addItem(restore)
+        if restoreShortcut.inputMonitoringActive {
+            menu.addItem(makeItem("停止恢复快捷键的输入监控", #selector(stopRestoreShortcutMonitoring)))
+        } else {
+            menu.addItem(makeItem("授权输入监控以接收恢复快捷键…", #selector(authorizeRestoreShortcut)))
+        }
         menu.addItem(makeItem("管理虚拟屏…", #selector(openSettings)))
         if !model.guardReady { menu.addItem(makeItem("恢复进程未就绪", nil, enabled: false)) }
         menu.addItem(.separator())
@@ -143,6 +150,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.activate(profile)
     }
     @objc private func restoreScreen() { requestRestore(source: "menu") }
+    @objc private func authorizeRestoreShortcut() {
+        UserDefaults.standard.set(true, forKey: inputMonitoringPreference)
+        if CGPreflightListenEventAccess() || CGRequestListenEventAccess() {
+            restoreShortcut.refreshInputMonitoring()
+            if !restoreShortcut.inputMonitoringActive {
+                model.errorMessage = "无法启动恢复快捷键的输入监听，请退出并重新打开屏幕切换。"
+            }
+            return
+        }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+    @objc private func stopRestoreShortcutMonitoring() {
+        UserDefaults.standard.removeObject(forKey: inputMonitoringPreference)
+        restoreShortcut.stopInputMonitoring()
+    }
     private func requestRestore(source: String) {
         model.files.log("Restore requested: \(source)")
         model.restore { [weak self] success in
@@ -195,6 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !quitting else { return }
         let previousFailure = lastHotkeyFailure
         let failure = restoreShortcut.refresh(reason: reason)
+        if UserDefaults.standard.bool(forKey: inputMonitoringPreference) { restoreShortcut.refreshInputMonitoring() }
         lastHotkeyFailure = failure
         if let failure { model.errorMessage = failure }
         else if let previousFailure, model.errorMessage == previousFailure { model.errorMessage = nil }

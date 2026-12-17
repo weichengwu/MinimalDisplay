@@ -2,6 +2,23 @@ import XCTest
 @testable import DisplayCore
 
 final class SystemDisplayDriverTests: XCTestCase {
+    func testModeVerificationRetriesWhenDisplayIdentityTemporarilyDisappears() throws {
+        let display = SavedDisplay(id: UInt32.max, uuid: "physical-fixture", x: 0, y: 0, builtin: true,
+            mode: SavedDisplayMode(width: 2560, height: 1440, pixelWidth: 5120, pixelHeight: 2880,
+                                   refreshRate: 60, ioFlags: 3, id: 56))
+        let record = RecoveryRecord(displays: [display], disabled: [display])
+        var reads = 0
+        let driver = SystemDisplayDriver(onlineDisplays: { [display.id] }, activeDisplays: { [display.id] },
+                                         readDisplay: { _ in
+            reads += 1
+            if reads == 1 { throw DisplayFailure("显示器身份暂时不可用") }
+            return display
+        })
+
+        try driver.restoreModes(record)
+        XCTAssertGreaterThanOrEqual(reads, 2)
+    }
+
     func testRecoveryAcceptsAlreadyRestoredPhysicalLayoutWithoutMutatingDisplays() throws {
         // Synthetic identities never resolve through the real CoreGraphics transaction path.
         let display = SavedDisplay(id: UInt32.max, uuid: "physical-fixture", x: 0, y: 0, builtin: true,

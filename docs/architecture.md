@@ -26,7 +26,9 @@ AppKit 负责菜单栏、快捷键和应用生命周期，SwiftUI 负责配置�
 
 ## 恢复快捷键
 
-`RestoreShortcut` 使用 Carbon 全局热键，不监听其他按键、不增加辅助功能或输入监控权限。主键区 9 与小键盘 9 分别注册，按下时核对事件签名和注册 ID。收到事件立即记日志，然后通过 `CFRunLoopPerformBlock` 和 `CFRunLoopWakeUp` 在主运行循环 common modes 调度恢复，区分 Carbon 未交付与恢复调用未执行。
+`RestoreShortcut` 默认通过 Carbon 注册全局热键。主键区 9 与小键盘 9 分别注册，按下时核对事件签名和注册 ID。收到事件立即记日志，然后通过 `CFRunLoopPerformBlock` 和 `CFRunLoopWakeUp` 在主运行循环 common modes 调度恢复，区分 Carbon 未交付与恢复调用未执行。
+
+用户可从菜单栏启用可选的输入监控。App 在系统授权后注册只读会话事件监听，过滤至恢复组合键，跳过自动重复和安全输入。两条通路收到同一次按键时合并为一次恢复。菜单可停用监听。
 
 App 订阅 NSWorkspace 的系统/屏幕唤醒、用户会话恢复通知，以及 AppKit 的显示参数变化通知，等待 1 秒合并通知后重建处理器和注册。该操作不会触发显示恢复或虚拟屏切换。重注册前清理旧句柄；已收到的恢复请求不因重注册失败而丢失，退出时取消未执行请求并解除注册。注册错误独立提示，成功重注册只清除此前由快捷键产生的错误。
 
@@ -61,13 +63,13 @@ App 恢复显示器排列，不操控其他应用窗口，窗口原位置依赖 
 只读诊断，不启动 GUI、不修改显示设置：
 
 ```sh
-build/1.0.13/MinimalDisplay.app/Contents/MacOS/MinimalDisplay --diagnose
+build/1.0.15/MinimalDisplay.app/Contents/MacOS/MinimalDisplay --diagnose
 ```
 
 应急恢复会实际更改显示设置，仅在需要且主程序、恢复进程均已退出时由用户执行：
 
 ```sh
-build/1.0.13/MinimalDisplay.app/Contents/MacOS/MinimalDisplay --restore
+build/1.0.15/MinimalDisplay.app/Contents/MacOS/MinimalDisplay --restore
 ```
 
 隔离的恢复进程验证方法见 [CONTRIBUTING.md](../CONTRIBUTING.md)。它不等同于真实关屏或异常恢复验收。

@@ -130,7 +130,9 @@ public final class SystemDisplayDriver: DisplayDriver {
         // Disabled IDs may disappear from online lists, so use saved UUIDs/IDs.
         if !record.disabled.isEmpty {
             let sameBoot = record.bootSessionID != nil && record.bootSessionID == BootSession.identifier
-            let targets = try record.disabled.map { try resolve($0, required: true, allowOfflineID: sameBoot)! }
+            let targets = try waitForDisplayIdentity("启用物理屏前") {
+                try record.disabled.map { try resolve($0, required: true, allowOfflineID: sameBoot)! }
+            }
             let active = Set(try activeQuery())
             let inactive = targets.filter { !active.contains($0) }
             if !inactive.isEmpty {
@@ -143,14 +145,14 @@ public final class SystemDisplayDriver: DisplayDriver {
                 Thread.sleep(forTimeInterval: 1.5)
             }
         }
-        if originalConfigurationIsActive(record) { return }
-        try configureOriginalDisplays(resolveOriginalDisplays(record))
+        if let resolved = try originalsNeedingConfiguration(record, phase: "恢复物理屏排列前") {
+            try configureOriginalDisplays(resolved)
+        }
     }
 
     public func restoreModes(_ record: RecoveryRecord) throws {
         guard record.displays.contains(where: { $0.mode != nil }) else { return } // Legacy journals have no modes.
-        if originalConfigurationIsActive(record) { return }
-        let resolved = try resolveOriginalDisplays(record)
+        guard let resolved = try originalsNeedingConfiguration(record, phase: "移除虚拟屏后复核") else { return }
         if resolved.allSatisfy({ saved, id in
             guard let desired = saved.mode else { return true }
             return CGDisplayCopyDisplayMode(id).map { desired.matches(SavedDisplayMode($0)) } ?? false
@@ -158,6 +160,29 @@ public final class SystemDisplayDriver: DisplayDriver {
         // Removing the last virtual display can make WindowServer choose modes again.
         // Reapply modes and origins together, without disabling/enabling the physical screens again.
         try configureOriginalDisplays(resolved)
+    }
+
+    private func originalsNeedingConfiguration(_ record: RecoveryRecord, phase: String) throws -> [(SavedDisplay, UInt32)]? {
+        try waitForDisplayIdentity(phase) {
+            if originalConfigurationIsActive(record) { return nil }
+            return try resolveOriginalDisplays(record)
+        }
+    }
+
+    /// Display IDs and UUID mappings can settle at different times after a topology change.
+    /// Retry only the read-only lookup. The display transaction must run outside this loop.
+    private func waitForDisplayIdentity<T>(_ phase: String, read: () throws -> T) throws -> T {
+        let deadline = GuardHeartbeat.now + 3
+        while true {
+            do { return try read() }
+            catch {
+                guard GuardHeartbeat.now < deadline else {
+                    throw DisplayFailure("\(phase)：\(error.localizedDescription)",
+                                         stalled: (error as? DisplayFailure)?.configurationStalled == true)
+                }
+                Thread.sleep(forTimeInterval: 0.15)
+            }
+        }
     }
 
     private func originalConfigurationIsActive(_ record: RecoveryRecord) -> Bool {

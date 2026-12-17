@@ -1,5 +1,6 @@
 import XCTest
 import CoreFoundation
+import CoreGraphics
 import Carbon.HIToolbox
 @testable import DisplayCore
 
@@ -27,6 +28,32 @@ private final class FakeShortcutRegistrar: RestoreShortcutRegistrar {
 }
 
 final class RestoreShortcutTests: XCTestCase {
+    func testMonitorMatchesOnlyRestoreChordAndIgnoresAutoRepeat() throws {
+        for code in [kVK_ANSI_9, kVK_ANSI_Keypad9, kVK_ANSI_8] {
+            let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true))
+            event.flags = [.maskControl, .maskAlternate, .maskCommand]
+            XCTAssertEqual(RestoreKeyMonitor.matchesRestoreKey(event), code != kVK_ANSI_8)
+            event.flags.insert(.maskShift)
+            XCTAssertFalse(RestoreKeyMonitor.matchesRestoreKey(event))
+            event.flags = [.maskControl, .maskCommand]
+            XCTAssertFalse(RestoreKeyMonitor.matchesRestoreKey(event))
+            event.flags = [.maskControl, .maskAlternate, .maskCommand]
+            event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            XCTAssertFalse(RestoreKeyMonitor.matchesRestoreKey(event))
+        }
+    }
+
+    func testCarbonAndMonitorDeliveryCoalesceAfterDispatch() {
+        for first in [RestoreShortcut.Input.carbon, .monitor] {
+            let backend = FakeShortcutRegistrar()
+            var restorations = 0
+            let shortcut = RestoreShortcut(registrar: backend, enqueue: { $0() }, action: { restorations += 1 }, log: { _ in })
+            XCTAssertNil(shortcut.refresh(reason: "launch"))
+            shortcut.receive(first)
+            shortcut.receive(first == .carbon ? .monitor : .carbon)
+            XCTAssertEqual(restorations, 1)
+        }
+    }
     func testBothPhysicalNineKeysTriggerRestoreAndStopUnregistersBoth() {
         let backend = FakeShortcutRegistrar()
         var restorations = 0
